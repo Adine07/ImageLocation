@@ -15,7 +15,7 @@ from typing import Iterable
 
 import numpy as np
 import piexif
-from PIL import Image, ImageOps
+from PIL import Image, ImageEnhance, ImageOps
 from rapidocr_onnxruntime import RapidOCR
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -147,7 +147,7 @@ def _run_ocr_on_image(ocr: RapidOCR, img: Image.Image) -> str:
 def extract_coordinates(
     ocr: RapidOCR, image_path: Path, bottom_ratio: float = 0.35
 ) -> Coordinates | None:
-    """Extract coordinates from bottom ROI first, then fall back to full image."""
+    """Extract coordinates from bottom ROI (with preprocessing fallback), then full image."""
     with Image.open(image_path) as raw_img:
         img = ImageOps.exif_transpose(raw_img)
         width, height = img.size
@@ -159,6 +159,20 @@ def extract_coordinates(
             coords = parse_coordinates_from_text(roi_text)
             if coords:
                 return coords
+
+            # Fallback preprocessing for bright/busy backgrounds: upscale + high contrast + threshold
+            roi_up = roi.resize((roi.width * 2, roi.height * 2), Image.Resampling.BICUBIC)
+            roi_gray = ImageOps.grayscale(roi_up)
+            roi_contrast = ImageEnhance.Contrast(roi_gray).enhance(2.5)
+            for candidate in (
+                roi_up,
+                roi_contrast,
+                roi_contrast.point(lambda p: 255 if p > 200 else 0),
+                ImageOps.invert(roi_contrast.point(lambda p: 255 if p > 200 else 0)),
+            ):
+                coords = parse_coordinates_from_text(_run_ocr_on_image(ocr, candidate))
+                if coords:
+                    return coords
 
         full_text = _run_ocr_on_image(ocr, img)
         return parse_coordinates_from_text(full_text)
@@ -234,6 +248,12 @@ def main() -> int:
         default=None,
         help="Optional path to save extraction results as CSV.",
     )
+    parser.add_argument(
+        "--failed-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to move images whose coordinates could not be extracted.",
+    )
     args = parser.parse_args()
 
     images = collect_images(args.inputs, args.recursive)
@@ -248,7 +268,13 @@ def main() -> int:
     for img_path in images:
         coords = extract_coordinates(ocr, img_path, bottom_ratio=args.bottom_ratio)
         if not coords:
-            print(f"[SKIP] {img_path.name} -> Koordinat tidak ditemukan")
+            msg = f"[SKIP] {img_path.name} -> Koordinat tidak ditemukan"
+            if args.failed_dir and not args.dry_run:
+                args.failed_dir.mkdir(parents=True, exist_ok=True)
+                failed_dst = args.failed_dir / img_path.name
+                shutil.move(str(img_path), str(failed_dst))
+                msg += f" (moved: {failed_dst})"
+            print(msg)
             rows.append(
                 {
                     "file": str(img_path),

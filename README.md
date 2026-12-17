@@ -76,6 +76,7 @@ python inject_location.py "/path/ke/foto.jpeg" --dry-run
 | `--bottom-ratio` | Rasio area bawah foto yang dipindai terlebih dahulu (default: `0.35`) |
 | `--dry-run` | Hanya mengekstrak dan menampilkan koordinat tanpa menulis file |
 | `--csv` | Menyimpan ringkasan hasil ekstraksi ke file CSV |
+| `--failed-dir` | Memindahkan file yang gagal diekstrak ke direktori tertentu |
 
 ## Verifikasi Metadata EXIF
 
